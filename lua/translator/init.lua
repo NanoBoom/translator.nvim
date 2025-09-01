@@ -2,6 +2,7 @@ local M = {}
 local api = require("translator.api")
 local ui = require("translator.ui")
 local config = require("translator.config")
+local utils = require("translator.utils")
 
 ---Setup the translator plugin with the given options
 ---@param opts table|nil Configuration options for the plugin
@@ -41,11 +42,11 @@ function M.translate()
 	-- Use streaming or regular translation based on configuration
 	if config.options.streaming then
 		api.stream_translate(text, function(chunk, source_lang)
-			ui.update_translation(ui_handler, chunk, source_lang, true)
+			ui.update_translation(ui_handler, chunk, true)
 		end)
 	else
 		api.translate(text, function(translation, source_lang)
-			ui.update_translation(ui_handler, translation, source_lang, false)
+			ui.update_translation(ui_handler, translation, false)
 		end)
 	end
 end

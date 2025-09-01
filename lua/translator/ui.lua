@@ -2,9 +2,15 @@ local M = {}
 local config = require("translator.config")
 local Popup = require("nui.popup")
 local Layout = require("nui.layout")
+-- local utils = require("translator.utils")
 
 -- Store the current active window handles
 M.active_windows = nil
+
+-- -- Throttled redraw function for streaming updates
+-- local throttled_redraw = utils.throttle(function()
+-- 	vim.cmd("redraw")
+-- end, 50) -- 50ms throttle interval
 
 -- Create translation window
 function M.create_floating_window(source_text)
@@ -117,8 +123,8 @@ function M.create_floating_window(source_text)
 	return M.active_windows
 end
 
--- Update translation content
-function M.update_translation(ui_handles, translation, header, is_streaming)
+-- Update translation content (non-streaming)
+function M.update_translation(ui_handles, chunk, is_streaming)
 	local translation_bufnr = ui_handles.translation_bufnr
 
 	if not vim.api.nvim_buf_is_valid(translation_bufnr) then
@@ -129,21 +135,52 @@ function M.update_translation(ui_handles, translation, header, is_streaming)
 	vim.api.nvim_set_option_value("modifiable", true, { buf = translation_bufnr })
 	vim.api.nvim_set_option_value("readonly", false, { buf = translation_bufnr })
 
-	-- Append new content to buffer
-	ui_handles.content = (ui_handles.content or "") .. translation
+	if not is_streaming then
+		-- Replace entire content (non-streaming)
+		ui_handles.content = chunk
+		local lines = vim.split(chunk, "\n")
+		vim.api.nvim_buf_set_lines(translation_bufnr, 0, -1, false, lines)
+		vim.api.nvim_win_set_cursor(ui_handles.translation_winnr, { #lines, 0 })
+	else
+		-- streaming content render
+		ui_handles.content = (ui_handles.content or "") .. chunk
 
-	-- Replace content (starting from line 3)
-	vim.api.nvim_buf_set_lines(translation_bufnr, 0, -1, false, vim.split(ui_handles.content, "\n"))
+		local line_count = vim.api.nvim_buf_line_count(translation_bufnr)
+		local is_empty = line_count == 0
+			or (line_count == 1 and vim.api.nvim_buf_get_lines(translation_bufnr, 0, -1, false)[1] == "")
+
+		local new_lines = vim.split(chunk, "\n")
+
+		if is_empty then
+			vim.api.nvim_buf_set_lines(translation_bufnr, 0, -1, false, new_lines)
+		else
+			-- Get the content of the last line
+			local last_line_content =
+				vim.api.nvim_buf_get_lines(translation_bufnr, line_count - 1, line_count, false)[1]
+
+			-- The lines to be set in the buffer
+			local lines_to_set = {}
+			-- Combine the last line with the first new line
+			lines_to_set[1] = last_line_content .. new_lines[1]
+
+			-- Add the rest of the new lines
+			if #new_lines > 1 then
+				for i = 2, #new_lines do
+					table.insert(lines_to_set, new_lines[i])
+				end
+			end
+			-- Replace the last line and append the rest
+			vim.api.nvim_buf_set_lines(translation_bufnr, line_count - 1, -1, false, lines_to_set)
+			
+			-- Update cursor position to the end of the new content
+			local new_line_count = vim.api.nvim_buf_line_count(translation_bufnr)
+			vim.api.nvim_win_set_cursor(ui_handles.translation_winnr, { new_line_count, 0 })
+		end
+	end
 
 	-- Restore to read-only
 	vim.api.nvim_set_option_value("modifiable", false, { buf = translation_bufnr })
 	vim.api.nvim_set_option_value("readonly", true, { buf = translation_bufnr })
-
-	-- If streaming output, scroll to bottom
-	if is_streaming and ui_handles.translation_winnr then
-		local line_count = vim.api.nvim_buf_line_count(translation_bufnr)
-		vim.api.nvim_win_set_cursor(ui_handles.translation_winnr, { line_count, 0 })
-	end
 end
 
 -- Height calculation function is no longer needed as we use fixed height and scrollbars
